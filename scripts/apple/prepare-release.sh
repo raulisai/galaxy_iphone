@@ -7,9 +7,17 @@ mkdir -p "$output"
 output="$(cd "$output" && pwd)"
 repository="$(pwd)"
 case "$output/" in "$repository/"*) echo 'Use an output directory outside the repository (contains local signing material).' >&2; exit 1 ;; esac
+# A new iPhone must be in the development profile: WRISTBRIDGE_DEVICE=<udid> builds for it and lets Xcode
+# register it (needs Developer Mode on that iPhone). Without it, the profile keeps the devices already registered.
+destination='generic/platform=iOS'
+register=()
+if [[ -n "${WRISTBRIDGE_DEVICE:-}" ]]; then
+    destination="id=$WRISTBRIDGE_DEVICE"
+    register=(-allowProvisioningDeviceRegistration)
+fi
 xcodebuild -project apps/ios/WristBridge.xcodeproj -scheme WristBridge \
-    -configuration Release -destination 'generic/platform=iOS' \
-    -derivedDataPath "$output/DerivedData" -allowProvisioningUpdates build > "$output/build.local.log" 2>&1
+    -configuration Release -destination "$destination" \
+    -derivedDataPath "$output/DerivedData" -allowProvisioningUpdates ${register[@]+"${register[@]}"} build > "$output/build.local.log" 2>&1
 app="$output/DerivedData/Build/Products/Release-iphoneos/WristBridge.app"
 codesign --verify --deep --strict "$app" > "$output/signature.local.log" 2>&1
 # Keep the signed app/profile and raw logs local; the report deliberately omits identity.
