@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keeps the free-account development build alive on the user's iPhone: re-signs and reinstalls it before
 # the 7-day profile expires. Run by a user LaunchAgent every 4 hours; it exits in seconds unless a renewal
-# is due (<= 2 days left). No resident process, no root, nothing published.
+# is due (<= 4 days left). No resident process, no root, nothing published.
 #
 #   auto-renew.sh --install --device <udid>   install the LaunchAgent (and remember the iPhone)
 #   auto-renew.sh --run [--force]             one check; --force renews even if not due
@@ -15,12 +15,21 @@ state="$HOME/Library/Application Support/WristBridge-renew"
 label="dev.wristbridge.renew"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 branch="development_codex"
-due_days=2
+# Renew with 4 days left: a Mac that sleeps for a couple of days still catches the window.
+due_days=4
 mkdir -p "$state"
 log="$state/renew.log"
 
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$log"; }
-notify() { osascript -e "display notification \"$1\" with title \"WristBridge\"" >/dev/null 2>&1 || true; }
+notify() { osascript -e "display notification \"$1\" with title \"WristBridge\" sound name \"Basso\"" >/dev/null 2>&1 || true; }
+
+# Xcode needs a signed-in Apple ID to issue the free profile; macOS updates sometimes sign it out.
+xcode_account_present() {
+    defaults export com.apple.dt.Xcode - 2>/dev/null | python3 -c '
+import plistlib, sys
+lists = plistlib.loads(sys.stdin.buffer.read()).get("DVTDeveloperAccountManagerAppleIDLists", {})
+sys.exit(0 if any(lists.values()) else 1)'
+}
 
 install_agent() {
     local device="$1"
@@ -78,6 +87,11 @@ run_once() {
     if [[ "$force" != "1" ]] && python3 -c "import sys; sys.exit(0 if float('$left') > $due_days else 1)"; then
         say "OK: profile valid for $left more days; nothing to do"
         return
+    fi
+    if ! xcode_account_present; then
+        say "FAIL: Xcode is not signed in to an Apple ID (Xcode > Settings > Accounts); nothing changed"
+        notify "No se pudo renovar: Xcode cerró tu sesión de Apple. Abre Xcode > Ajustes > Cuentas e inicia sesión."
+        exit 1
     fi
     say "RENEW: $left days left; building $branch"
     # A separate worktree of the last commit: never builds someone's uncommitted work.
